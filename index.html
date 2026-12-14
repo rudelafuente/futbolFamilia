@@ -218,6 +218,11 @@ body:has(#ficha[open]){overflow:hidden}
 .tip strong{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:14px}
 .tip strong::before{content:"";width:12px;height:2px;border-radius:1px;background:var(--serie)}
 details.tabla{margin-top:8px;font-size:13px}
+details.fase{border-top:1px solid var(--line)}
+details.fase:first-of-type{border-top:0}
+details.fase summary{cursor:pointer;min-height:56px;display:flex;align-items:center;padding:6px 0}
+details.fase summary small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+details.fase h4{margin:14px 0 6px;font-size:14px}
 details.tabla summary{cursor:pointer;color:var(--muted);min-height:44px;display:flex;align-items:center}
 .pl .sort{border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:4px 2px;min-height:32px}
 .pl td.oc{color:var(--muted);font-style:italic}
@@ -399,15 +404,18 @@ function personalizar(original, favoritos) {
   d.apodo = d.equipo?.nombre || d.apodo;
   const esFavorito = codigoJugador => !!d.favorito && String(codigoJugador || '') === codigo;
   for (const j of d.plantilla || []) j.propio = esFavorito(j.cod_jugador);
-  for (const g of d.goleadores || []) {
-    g.companero = g.companero || g.propio;
-    g.propio = esFavorito(g.cod_jugador || g.cod) || (!!d.favorito && g.companero && g.nombre === d.favorito.nombre && (d.plantilla || []).filter(j => j.nombre === g.nombre).length === 1);
-  }
-  for (const p of d.partidos || []) {
-    for (const lista of ['jugadores', 'goles', 'tarjetas', 'cambios']) {
-      for (const j of p.acta?.[lista] || []) {
-        if (lista === 'goles') j.companero = j.companero || j.propio;
-        j.propio = esFavorito(j.cod_jugador || j.cod);
+  // La liga actual y las anteriores (historial) se marcan igual.
+  for (const liga of [d, ...(d.fases_anteriores || [])]) {
+    for (const g of liga.goleadores || []) {
+      g.companero = g.companero || g.propio;
+      g.propio = esFavorito(g.cod_jugador || g.cod) || (!!d.favorito && g.companero && g.nombre === d.favorito.nombre && (d.plantilla || []).filter(j => j.nombre === g.nombre).length === 1);
+    }
+    for (const p of liga.partidos || []) {
+      for (const lista of ['jugadores', 'goles', 'tarjetas', 'cambios']) {
+        for (const j of p.acta?.[lista] || []) {
+          if (lista === 'goles') j.companero = j.companero || j.propio;
+          j.propio = esFavorito(j.cod_jugador || j.cod);
+        }
       }
     }
   }
@@ -438,7 +446,8 @@ function tarjetaFavorito(d) {
 }
 
 // Atributos para abrir la ficha de un partido al tocarlo.
-const tapAttrs = (slug, p) => `data-m="${esc(slug)}|${esc(p.cod_jornada)}" role="button" tabindex="0" aria-label="Ver ficha del partido"`;
+// fase: índice en fases_anteriores si el partido es de una liga ya terminada.
+const tapAttrs = (slug, p, fase) => `data-m="${esc(slug)}|${esc(p.cod_jornada)}${fase != null ? '|' + fase : ''}" role="button" tabindex="0" aria-label="Ver ficha del partido"`;
 
 function matchBlock(p) {
   const side = (n, src, mine) => `<div class="team ${mine?'me':''}">${crest(src, n)}<span>${esc(n)}</span></div>`;
@@ -522,7 +531,6 @@ function render(d) {
   const last = played[played.length - 1];
   const now = new Date(); now.setHours(0,0,0,0);
   const next = ps.find(p => !p.jugado && (!parseDate(p.fecha) || parseDate(p.fecha) >= now)) || ps.find(p => !p.jugado);
-  const conCoeficiente = (d.clasificacion || []).some(e => e.mostrar_coeficiente);
   const form = played.slice(-5).map(p => `<span class="res ${p.resultado}" title="J${esc(p.jornada)}">${p.resultado}</span>`).join('');
   return `
   ${renderCambios([d], d.slug)}
@@ -538,23 +546,50 @@ function render(d) {
     ${matchCard(last, 'Último resultado', d.slug)}
     ${tarjetaFavorito(d)}
     <section class="card"><h3>Partidos ${form ? `<span class="form" style="float:right">${form}</span>` : ''}</h3>
-      ${ps.length ? `<ul class="list">${ps.map(p => {
-        const rival = p.en_casa ? p.visitante : p.local;
-        const dt = parseDate(p.fecha, p.hora);
-        return `<li class="tap ${p === next ? 'next' : ''}" ${tapAttrs(d.slug, p)}><span class="j">J${esc(p.jornada)}</span>
-          <span class="vs">${p.en_casa ? 'vs' : '@'} ${esc(rival)}<small>${fmtDay(dt)}${p.hora && !p.jugado ? ' · ' + esc(p.hora) : ''}</small></span>
-          <span class="r">${p.jugado ? `${esc(p.goles_local)}-${esc(p.goles_visitante)} <span class="res ${p.resultado}">${p.resultado}</span>` : (p.estado ? `<span class="pill">${esc(p.estado)}</span>` : '')}</span></li>`;
-      }).join('')}</ul>` : '<p class="empty">Aún no se ha publicado el calendario.</p>'}
+      ${ps.length ? listaPartidos(d.slug, ps, next) : '<p class="empty">Aún no se ha publicado el calendario.</p>'}
     </section>
     <section class="card"><h3>Clasificación</h3>
-      ${(d.clasificacion || []).length ? `<div class="scroll"><table class="cl">
-        <thead><tr><th>#</th><th style="text-align:left">Equipo</th><th>Pts</th>${conCoeficiente ? '<th title="Coeficiente oficial">Coef.</th>' : ''}<th>PJ</th><th>G</th><th>E</th><th>P</th><th>GF</th><th>GC</th></tr></thead>
-        <tbody>${d.clasificacion.map(e => `<tr class="${e.propio ? 'me' : ''}"><td>${esc(e.pos)}</td>
-          <td class="eq">${e.escudo ? `<img src="${esc(e.escudo)}" alt="" loading="lazy">` : ''}${esc(e.equipo)}</td>
-          <td><b>${esc(e.pts)}</b></td>${conCoeficiente ? `<td>${esc(e.coeficiente || '–')}</td>` : ''}<td>${esc(e.pj)}</td><td>${esc(e.pg)}</td><td>${esc(e.pe)}</td><td>${esc(e.pp)}</td><td>${esc(e.gf)}</td><td>${esc(e.gc)}</td></tr>`).join('')}
-        </tbody></table></div>${conCoeficiente ? '<p class="meta">Orden oficial por coeficiente de puntos por partido. Los puntos y las posiciones son los oficiales.</p>' : ''}` : '<p class="empty">Esta categoría no publica clasificación (habitual en fútbol base).</p>'}
+      ${(d.clasificacion || []).length ? tablaClasificacion(d.clasificacion) : '<p class="empty">Esta categoría no publica clasificación (habitual en fútbol base).</p>'}
     </section>
   </div>`;
+}
+
+function listaPartidos(slug, ps, next, fase) {
+  return `<ul class="list">${ps.map(p => {
+    const rival = p.en_casa ? p.visitante : p.local;
+    const dt = parseDate(p.fecha, p.hora);
+    return `<li class="tap ${p === next ? 'next' : ''}" ${tapAttrs(slug, p, fase)}><span class="j">J${esc(p.jornada)}</span>
+      <span class="vs">${p.en_casa ? 'vs' : '@'} ${esc(rival)}<small>${fmtDay(dt)}${p.hora && !p.jugado ? ' · ' + esc(p.hora) : ''}</small></span>
+      <span class="r">${p.jugado ? `${esc(p.goles_local)}-${esc(p.goles_visitante)} <span class="res ${p.resultado}">${p.resultado}</span>` : (p.estado ? `<span class="pill">${esc(p.estado)}</span>` : '')}</span></li>`;
+  }).join('')}</ul>`;
+}
+
+function tablaClasificacion(cl) {
+  const conCoeficiente = cl.some(e => e.mostrar_coeficiente);
+  return `<div class="scroll"><table class="cl">
+    <thead><tr><th>#</th><th style="text-align:left">Equipo</th><th>Pts</th>${conCoeficiente ? '<th title="Coeficiente oficial">Coef.</th>' : ''}<th>PJ</th><th>G</th><th>E</th><th>P</th><th>GF</th><th>GC</th></tr></thead>
+    <tbody>${cl.map(e => `<tr class="${e.propio ? 'me' : ''}"><td>${esc(e.pos)}</td>
+      <td class="eq">${e.escudo ? `<img src="${esc(e.escudo)}" alt="" loading="lazy">` : ''}${esc(e.equipo)}</td>
+      <td><b>${esc(e.pts)}</b></td>${conCoeficiente ? `<td>${esc(e.coeficiente || '–')}</td>` : ''}<td>${esc(e.pj)}</td><td>${esc(e.pg)}</td><td>${esc(e.pe)}</td><td>${esc(e.pp)}</td><td>${esc(e.gf)}</td><td>${esc(e.gc)}</td></tr>`).join('')}
+    </tbody></table></div>${conCoeficiente ? '<p class="meta">Orden oficial por coeficiente de puntos por partido. Los puntos y las posiciones son los oficiales.</p>' : ''}`;
+}
+
+// Ligas ya terminadas de la temporada (en fútbol base, al acabar una fase se crean otras por niveles).
+function renderFases(d) {
+  const fases = d.fases_anteriores || [];
+  if (!fases.length) return '';
+  return `<div class="grid"><section class="card full"><h3>Ligas anteriores</h3>${fases.map((f, i) => {
+    const ps = f.partidos || [], jug = ps.filter(p => p.jugado);
+    const cuenta = r => jug.filter(p => p.resultado === r).length;
+    const yo = (f.clasificacion || []).find(e => e.propio);
+    const resumen = [yo ? `${yo.pos}º de ${f.clasificacion.length}` : '', `${cuenta('G')}G ${cuenta('E')}E ${cuenta('P')}P`,
+      `${jug.reduce((s, p) => s + (+(p.en_casa ? p.goles_local : p.goles_visitante) || 0), 0)}-${jug.reduce((s, p) => s + (+(p.en_casa ? p.goles_visitante : p.goles_local) || 0), 0)} en goles`].filter(Boolean).join(' · ');
+    return `<details class="fase"><summary><span><b>${esc([f.competicion?.nombre, f.competicion?.grupo].filter(Boolean).join(' · ') || 'Liga anterior')}</b>
+        <small>${esc(resumen)}</small></span></summary>
+      ${ps.length ? listaPartidos(d.slug, ps, null, i) : ''}
+      ${(f.clasificacion || []).length ? `<h4>Clasificación final</h4>${tablaClasificacion(f.clasificacion)}` : ''}
+    </details>`;
+  }).join('')}</section></div>`;
 }
 
 
@@ -1268,8 +1303,11 @@ function pintarTiempo(raiz) {
 let DATOS = [];
 const ficha = document.getElementById('ficha');
 function abrirFicha(key) {
-  const [slug, jornada] = key.split('|');
-  const d = DATOS.find(x => x.slug === slug);
+  const [slug, jornada, fase] = key.split('|');
+  const eq = DATOS.find(x => x.slug === slug);
+  // Un partido de una liga anterior se enseña con los datos de esa liga (grupo, campos, competición).
+  const f = fase != null ? eq?.fases_anteriores?.[+fase] : null;
+  const d = f ? {...eq, ...f, cambios: [], sanciones: []} : eq;
   const p = d?.partidos?.find(x => String(x.cod_jornada) === jornada);
   if (!p) return;
   document.getElementById('ficha-body').innerHTML = fichaHTML(d, p);
@@ -1345,7 +1383,7 @@ addEventListener('popstate', () => { if (ficha.open) ficha.close(); });
     const v = views[i];
     tabs.querySelectorAll('.tab').forEach((t, j) => t.setAttribute('aria-selected', String(i === j)));
     main.innerHTML = v.d
-      ? render(v.d) + renderEquipo(v.d) + `<div class="grid">${scorers(v.d)}</div>`
+      ? render(v.d) + renderEquipo(v.d) + `<div class="grid">${scorers(v.d)}</div>` + renderFases(v.d)
       : v.id === 'configuracion' ? renderConfiguracion(todos) : renderCalendar(datos);
     if (v.id === 'configuracion') {
       const guardar = (preferencias) => {
